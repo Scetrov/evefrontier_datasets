@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: daily
+    allow:
+      - dependency-type: all
+    cooldown:
+      default-days: 7
+    groups:
+      go-modules:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      # Security updates are grouped separately and aren't subject to cooldown.
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
