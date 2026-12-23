@@ -29,7 +29,12 @@ func tableFixture(schema string, stride int, keys ...uint32) []byte {
 	return b
 }
 func TestTypesCollisionAndPublished(t *testing.T) {
-	b := tableFixture(typesSchema, 144, 10, 11, 12)
+	t.Run("legacy", func(t *testing.T) { testTypesCollisionAndPublished(t, typesSchema) })
+	t.Run("cycle8", func(t *testing.T) { testTypesCollisionAndPublished(t, cycle8TypesSchema) })
+}
+
+func testTypesCollisionAndPublished(t *testing.T, schema string) {
+	b := tableFixture(schema, 144, 10, 11, 12)
 	for i, k := range []uint32{10, 11, 12} {
 		p := 80 + i*144
 		le.PutUint32(b[p+112:], k)
@@ -49,7 +54,12 @@ func TestTypesCollisionAndPublished(t *testing.T) {
 	}
 }
 func TestClassificationLayouts(t *testing.T) {
-	b := tableFixture(groupsSchema, 32, 25, 26)
+	t.Run("legacy", func(t *testing.T) { testClassificationLayouts(t, groupsSchema, categoriesSchema) })
+	t.Run("cycle8", func(t *testing.T) { testClassificationLayouts(t, cycle8GroupsSchema, cycle8CategoriesSchema) })
+}
+
+func testClassificationLayouts(t *testing.T, groupSchema, categorySchema string) {
+	b := tableFixture(groupSchema, 32, 25, 26)
 	for i, id := range []uint32{25, 26} {
 		p := 72 + i*32
 		le.PutUint32(b[p+4:], 6)
@@ -64,11 +74,13 @@ func TestClassificationLayouts(t *testing.T) {
 	if _, err := readGroups(b); err == nil {
 		t.Fatal("accepted mismatched group ID")
 	}
-	c := tableFixture(categoriesSchema, 40, 6)
+	c := tableFixture(categorySchema, 40, 6, 7)
 	le.PutUint32(c[80+8:], 6)
 	le.PutUint32(c[80+12:], 400)
+	le.PutUint32(c[120+8:], 7)
+	le.PutUint32(c[120+12:], 401)
 	categories, err := readCategories(c)
-	if err != nil || categories[6].NameID != 400 {
+	if err != nil || categories[6].NameID != 400 || categories[7].NameID != 401 {
 		t.Fatalf("categories: %+v %v", categories, err)
 	}
 	c[80+8]++
@@ -78,7 +90,12 @@ func TestClassificationLayouts(t *testing.T) {
 }
 
 func TestTypesFields(t *testing.T) {
-	b := tableFixture(typesSchema, 144, 42)
+	t.Run("legacy", func(t *testing.T) { testTypesFields(t, typesSchema) })
+	t.Run("cycle8", func(t *testing.T) { testTypesFields(t, cycle8TypesSchema) })
+}
+
+func testTypesFields(t *testing.T, schema string) {
+	b := tableFixture(schema, 144, 42)
 	v := b[80:]
 	le.PutUint64(v[0:], 0x4024000000000000)  // 10
 	le.PutUint64(v[8:], 0x4034000000000000)  // 20
@@ -111,7 +128,7 @@ func TestDatabase(t *testing.T) {
 	items := []item{{ID: 42, Name: "Ship", NameID: 100, DescriptionID: 101, Description: &desc, GroupID: 25, Published: true, Mass: 12.5, Volume: 7, Capacity: 0, PortionSize: 1, Status: "missing"}}
 	groups := map[uint32]groupRecord{25: {ID: 25, CategoryID: 6, NameID: 125}}
 	categories := map[uint32]categoryRecord{6: {ID: 6, NameID: 106}}
-	if err := writeDatabase(p, items, groups, categories, map[uint32]string{125: "Frigate", 106: "Ship"}); err != nil {
+	if err := writeDatabase(p, items, groups, categories, map[uint32]string{125: "Frigate", 106: "Ship"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", p)
@@ -148,7 +165,12 @@ func TestFSDBounds(t *testing.T) {
 	}
 }
 func TestIconFilePresenceOffset(t *testing.T) {
-	b := tableFixture(iconsSchema, 32, 7)
+	t.Run("legacy", func(t *testing.T) { testIconFilePresenceOffset(t, iconsSchema) })
+	t.Run("cycle8", func(t *testing.T) { testIconFilePresenceOffset(t, cycle8IconsSchema) })
+}
+
+func testIconFilePresenceOffset(t *testing.T, schema string) {
+	b := tableFixture(schema, 32, 7)
 	b = append(b, make([]byte, 8)...)
 	length := len(b)
 	b = append(b, []byte("res:/icon.png")...)
@@ -161,6 +183,64 @@ func TestIconFilePresenceOffset(t *testing.T) {
 		t.Fatalf("%v %v", icons, e)
 	}
 }
+func TestGraphicFolderLayouts(t *testing.T) {
+	for _, tc := range []struct {
+		name, schema              string
+		stride, ptr, inner, outer int
+		mask                      uint32
+	}{
+		{"legacy", graphicsSchema, 168, 48, 56, 156, 1 << 9},
+		{"cycle8", cycle8GraphicsSchema, 176, 56, 64, 164, 1 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := tableFixture(tc.schema, tc.stride, 10, 11, 12)
+			const folder = "res:/graphics/icons/ship"
+			start := len(b) + 8
+			b = append(b, make([]byte, 8)...)
+			b = append(b, folder...)
+			le.PutUint64(b[start-8:], uint64(len(folder)))
+			le.PutUint64(b[24:], uint64(len(b)-32))
+			// Missing outer or inner presence must both skip the invalid pointer.
+			le.PutUint32(b[80+tc.stride+tc.inner:], 1)
+			le.PutUint32(b[80+2*tc.stride+tc.outer:], tc.mask)
+			le.PutUint64(b[80+tc.ptr:], uint64(start-32))
+			le.PutUint32(b[80+tc.inner:], 1)
+			le.PutUint32(b[80+tc.outer:], tc.mask)
+			got, err := readGraphicFolders(b)
+			if err != nil || len(got) != 1 || got[10] != folder {
+				t.Fatalf("folders: %v, %v", got, err)
+			}
+			le.PutUint64(b[80+tc.ptr:], ^uint64(0))
+			if _, err := readGraphicFolders(b); err == nil {
+				t.Fatal("accepted invalid folder pointer")
+			}
+		})
+	}
+}
+
+func TestUnknownFSDFingerprint(t *testing.T) {
+	for _, tc := range []struct {
+		schema string
+		stride int
+		read   func([]byte) error
+	}{
+		{cycle8TypesSchema, 144, func(b []byte) error { _, _, err := readTypes(b); return err }},
+		{cycle8GroupsSchema, 32, func(b []byte) error { _, err := readGroups(b); return err }},
+		{cycle8CategoriesSchema, 40, func(b []byte) error { _, err := readCategories(b); return err }},
+		{cycle8IconsSchema, 32, func(b []byte) error { _, err := readIcons(b); return err }},
+		{cycle8GraphicsSchema, 176, func(b []byte) error { _, err := readGraphicFolders(b); return err }},
+	} {
+		b := tableFixture(tc.schema, tc.stride)
+		if err := tc.read(b); err != nil {
+			t.Fatalf("valid empty table %s: %v", tc.schema, err)
+		}
+		b[23] ^= 1 // Changing even the final fingerprint byte must fail closed.
+		if err := tc.read(b); err == nil || !strings.Contains(err.Error(), "unsupported FSD schema") {
+			t.Fatalf("unexpected result for unknown schema derived from %s: %v", tc.schema, err)
+		}
+	}
+}
+
 func pickleFixture() []byte {
 	// ('en-us', {42: ('Item', None, {})}) with memo references for text.
 	return []byte{0x80, 4, 0x8c, 5, 'e', 'n', '-', 'u', 's', 0x94, '}', 0x94, 'K', 42, 0x8c, 4, 'I', 't', 'e', 'm', 0x94, 'N', '}', 0x87, 0x94, 's', 0x86, '.'}
@@ -268,8 +348,19 @@ func FuzzLocalization(f *testing.F) {
 	})
 }
 func FuzzFSD(f *testing.F) {
-	f.Add(tableFixture(typesSchema, 144, 1))
-	f.Fuzz(func(t *testing.T, b []byte) { _, _, _ = readTypes(b) })
+	for _, schema := range []string{typesSchema, cycle8TypesSchema} {
+		b := tableFixture(schema, 144, 1)
+		le.PutUint32(b[80+112:], 1)
+		b[80+129] = 1
+		le.PutUint32(b[80+132:], 1<<13)
+		f.Add(b)
+	}
+	f.Add(tableFixture(graphicsSchema, 168, 1))
+	f.Add(tableFixture(cycle8GraphicsSchema, 176, 1))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_, _, _ = readTypes(b)
+		_, _ = readGraphicFolders(b)
+	})
 }
 
 // Opt-in real-installation test: no proprietary fixtures are checked into source.

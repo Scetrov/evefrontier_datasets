@@ -39,6 +39,18 @@ For types, graphicID/iconID/published use presence bits 4/5/13 respectively. For
 
 Across all 32,925 decoded type entries, dictionary keys match the embedded type IDs. All 796 retained published types resolve to English names. Localization is a protocol-4 primitive tuple/dictionary structure: `('en-us', {messageID: (text, metadata, metadata), ...})`.
 
+## Cycle 8 compatibility
+
+Stillness build `3876833` shipped new fingerprints for all five static tables above and in `fsd.go`. The decoded type, group, category and icon fields retain their original offsets. In particular, all 48 category dictionary keys match the embedded IDs at the original offsets when the full eight-byte key is accounted for. The graphics entry grows from 168 to 176 bytes (including its key): `iconInfo.folder` moves to value offset 56, its inner presence flag to offset 64 (bit 0), and its outer presence flag to offset 164 (bit 10). Only explicitly pinned fingerprints are accepted.
+
+The opt-in installation test passed on Linux against the Wine cache: 753 published types, 741 byte-identical icons, 12 missing icons, and no missing names. The extraction left source index hashes unchanged. Legacy and Cycle 8 parser tests use synthetic fixtures.
+
+### Construction grid extraction
+
+Static inspection of the Cycle 8 loader getters (never executed) and the indexed cache bytes confirmed 64-byte part and 176-byte module dictionary entries, both including their 8-byte key. Part fields relative to the value: cells vector pointer at 0 (presence bit 1), exterior vector pointer at 24 (bit 3), cell origin at 40 (bit 0), and presence word at 52. Cell rows are 16 bytes with XYZ at 0/4/8 and a Z presence bit at byte 12. Exterior rows are 64 bytes with a facing string pointer at 0 and XYZ at 44/48/52. A module's placement string pointer is at value offset 128 and its signed height, length, and width at 148/152/156 respectively. The decoder does not interpret any other fields.
+
+A Cycle 8 export contained 59 parts (57 with `cells`), 95 modules (71 interior and 24 exterior), and 329 masks with 6,527 total BLOB payload bytes. An independent read-only check reconstructed every exported cell from SQLite and compared coordinates, origins, module dimensions, and placement strings against the cache. SQLite integrity and foreign-key checks passed. This verifies the exported fields, not the game's fit rules.
+
 ## Icon matching
 
 Explicit icon mappings and graphic-folder mappings are both considered. Graphics use `<folder>/<graphicID>_<size>.<extension>`. Explicit icon variants retain directory and basename, changing only a recognized terminal resolution suffix and/or image extension. Numeric sprite-icon identity suffixes such as `_1` and `_2` are not merged.

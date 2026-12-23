@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -15,6 +15,16 @@ const iconsSchema = "e62746ff0dc540cc73e06fca63926f292c4c4dd698322566"
 const graphicsSchema = "2bdea664c47b290277ceb9741651e981b6527e41cc25db80"
 const groupsSchema = "122e735a97700cf0466ace3d160636438139f2a8f7afc858"
 const categoriesSchema = "c5de77dba3d9503eb69b6378c15dd47abd38f8cc9a4373bd"
+
+// Stillness Cycle 8, client build 3876833. Only graphics needs a new layout
+// for the fields decoded here; the other tables retain their existing offsets.
+const (
+	cycle8TypesSchema      = "8d7a099712d997ddc7b0f218c5c8a3967c50ec9ebc5886ca"
+	cycle8IconsSchema      = "e62746ff0dc540cc73e06fca63926f291d4fd594774afc7b"
+	cycle8GraphicsSchema   = "1bf787ec19dd0b54d675881399fb994188a2a224f0887932"
+	cycle8GroupsSchema     = "122e735a97700cf0466ace3d1606364317a53a8ab1ca831d"
+	cycle8CategoriesSchema = "c5de77dba3d9503eb69b6378c15dd47af02bc56bbfe50ff3"
+)
 
 var le = binary.LittleEndian
 
@@ -28,19 +38,28 @@ type typeRecord struct {
 type groupRecord struct{ ID, CategoryID, NameID uint32 }
 type categoryRecord struct{ ID, NameID uint32 }
 
-// cFSD pointers are relative to the payload at byte 32. A dictionary has an
-// entry count, then a counted vector of pointers to counted collision buckets.
-func fsdEntries(b []byte, schema string, stride int) (map[uint32][]byte, error) {
-	return fsdEntriesKeySize(b, schema, stride, 8)
+func fsdFingerprint(b []byte) string {
+	if len(b) < 24 {
+		return ""
+	}
+	return hex.EncodeToString(b[:24])
 }
 
-func fsdEntriesKeySize(b []byte, schema string, stride, keySize int) (map[uint32][]byte, error) {
+// cFSD pointers are relative to the payload at byte 32. A dictionary has an
+// entry count, then a counted vector of pointers to counted collision buckets.
+func fsdEntries(b []byte, schema string, stride int, sameLayout ...string) (map[uint32][]byte, error) {
+	return fsdEntriesKeySize(b, schema, stride, 8, sameLayout...)
+}
+
+func fsdEntriesKeySize(b []byte, schema string, stride, keySize int, sameLayout ...string) (map[uint32][]byte, error) {
 	if (keySize != 4 && keySize != 8) || stride < keySize {
 		return nil, fmt.Errorf("invalid FSD entry layout")
 	}
-	sig, _ := hex.DecodeString(schema)
-	if len(b) < 56 || !bytes.Equal(b[:24], sig) {
-		return nil, fmt.Errorf("unsupported FSD schema (expected %s)", schema)
+	if len(b) < 56 {
+		return nil, fmt.Errorf("truncated FSD header")
+	}
+	if got := fsdFingerprint(b); got != schema && !slices.Contains(sameLayout, got) {
+		return nil, fmt.Errorf("unsupported FSD schema %s", got)
 	}
 	if le.Uint64(b[24:]) != uint64(len(b)-32) || le.Uint64(b[32:]) != 24 {
 		return nil, fmt.Errorf("invalid FSD header")
@@ -85,7 +104,7 @@ func fsdEntriesKeySize(b []byte, schema string, stride, keySize int) (map[uint32
 }
 
 func readTypes(b []byte) ([]typeRecord, int, error) {
-	entries, err := fsdEntries(b, typesSchema, 144)
+	entries, err := fsdEntries(b, typesSchema, 144, cycle8TypesSchema)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -129,7 +148,7 @@ func readTypes(b []byte) ([]typeRecord, int, error) {
 }
 
 func readGroups(b []byte) (map[uint32]groupRecord, error) {
-	entries, err := fsdEntriesKeySize(b, groupsSchema, 32, 4)
+	entries, err := fsdEntriesKeySize(b, groupsSchema, 32, 4, cycle8GroupsSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +163,7 @@ func readGroups(b []byte) (map[uint32]groupRecord, error) {
 }
 
 func readCategories(b []byte) (map[uint32]categoryRecord, error) {
-	entries, err := fsdEntries(b, categoriesSchema, 40)
+	entries, err := fsdEntries(b, categoriesSchema, 40, cycle8CategoriesSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +194,7 @@ func fsdString(b []byte, ptr uint64) (string, error) {
 }
 
 func readIcons(b []byte) (map[uint32]string, error) {
-	entries, err := fsdEntries(b, iconsSchema, 32)
+	entries, err := fsdEntries(b, iconsSchema, 32, cycle8IconsSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -195,16 +214,22 @@ func readIcons(b []byte) (map[uint32]string, error) {
 }
 
 func readGraphicFolders(b []byte) (map[uint32]string, error) {
-	entries, err := fsdEntries(b, graphicsSchema, 168)
+	schema, stride := graphicsSchema, 168
+	folderPtr, folderFlags, graphicFlags, iconInfoMask := 48, 56, 156, uint32(1<<9)
+	if fsdFingerprint(b) == cycle8GraphicsSchema {
+		schema, stride = cycle8GraphicsSchema, 176
+		folderPtr, folderFlags, graphicFlags, iconInfoMask = 56, 64, 164, 1<<10
+	}
+	entries, err := fsdEntries(b, schema, stride)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[uint32]string)
 	for id, v := range entries {
-		if le.Uint32(v[156:])&(1<<9) == 0 || le.Uint32(v[56:])&1 == 0 {
+		if le.Uint32(v[graphicFlags:])&iconInfoMask == 0 || le.Uint32(v[folderFlags:])&1 == 0 {
 			continue
 		}
-		s, e := fsdString(b, le.Uint64(v[48:]))
+		s, e := fsdString(b, le.Uint64(v[folderPtr:]))
 		if e != nil {
 			return nil, e
 		}
