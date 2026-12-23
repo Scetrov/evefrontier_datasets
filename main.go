@@ -66,12 +66,13 @@ type imageAsset struct {
 func main() {
 	gameDir := flag.String("game", `C:\CCP\EVE Frontier`, "game cache root (read-only)")
 	out := flag.String("out", "frontier-items", "NEW output directory, outside game root")
+	construction := flag.Bool("construction-geometry", false, "include supported construction grids in SQLite")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "unexpected positional arguments")
 		os.Exit(2)
 	}
-	if e := extract(*gameDir, *out); e != nil {
+	if e := extractWithConstruction(*gameDir, *out, *construction); e != nil {
 		fmt.Fprintln(os.Stderr, "extract:", e)
 		os.Exit(1)
 	}
@@ -107,6 +108,10 @@ func outputPath(gameDir, out string) (string, error) {
 }
 
 func extract(gameDir, out string) error {
+	return extractWithConstruction(gameDir, out, false)
+}
+
+func extractWithConstruction(gameDir, out string, includeConstruction bool) error {
 	dest, e := outputPath(gameDir, out)
 	if e != nil {
 		return e
@@ -120,6 +125,13 @@ func extract(gameDir, out string) error {
 		return e
 	}
 	defer g.root.Close()
+	var construction *constructionGeometry
+	if includeConstruction {
+		construction, e = loadConstructionGeometry(g)
+		if e != nil {
+			return e
+		}
+	}
 	b, e := g.get("res:/staticdata/types.fsdbinary")
 	if e != nil {
 		return e
@@ -306,7 +318,7 @@ func extract(gameDir, out string) error {
 		}
 		items = append(items, it)
 	}
-	if e = writeDatabase(filepath.Join(stage, "static_data.db"), items, groups, categories, names); e != nil {
+	if e = writeDatabase(filepath.Join(stage, "static_data.db"), items, groups, categories, names, construction); e != nil {
 		return e
 	}
 	if e = writeJSON(filepath.Join(stage, "items.json"), items); e != nil {

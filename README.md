@@ -1,6 +1,6 @@
 # EVE Frontier item extractor
 
-A standalone, offline Go CLI for the local **Stillness** installation. Exports published item/type IDs, English names and descriptions, classification, base client metadata, and the best matching locally available original icons. No Python, game DLL loading, runtime network access, or external SQLite executable is required.
+A standalone, offline Go CLI for the local **Stillness** installation. Exports published item/type IDs, English names and descriptions, classification, base client metadata, and the best matching locally available original icons. No Python, game DLL loading, runtime network access, or external SQLite executable is required. Supports the original Stillness schemas and the Era 6, Cycle 8 (Sigils) schemas verified on Stillness build `3876833`.
 
 ## Run (PowerShell)
 
@@ -21,6 +21,20 @@ Outputs:
 Base values are client type metadata, **not fitted ship statistics**. No ship-stat CSV or spatial data is produced. A published flag does not establish current availability. Nullable SQLite values represent absent optional data; CSV represents missing optional text and IDs as empty fields.
 
 An absent icon remains an item with `icon_status: "missing"`, an empty `icon` path, and zero dimensions. Unreadable/corrupt image candidates are recorded under `issues`; another valid candidate can still be selected. Missing or invalid core metadata fails extraction without publishing output.
+
+## Construction grids (opt-in)
+
+Add `-construction-geometry` to the extraction command to include construction geometry in `static_data.db`. This is verified against Stillness Cycle 8 build `3876833`. Without the flag, the item-only database stays at `PRAGMA user_version = 1`; the flag adds these tables and sets it to 2. JSON and CSV remain item catalogs; `report.json` records the two additional source checksums. Missing resources or unrecognized fingerprints fail the requested export rather than silently dropping geometry.
+
+| Table | Contents |
+|---|---|
+| `ConstructionParts` | Client type ID and optional `cell_origin` XYZ, preserved in the source coordinate system |
+| `ConstructionGridMasks` | Tight local integer-grid bounds, cell count and bitset for each part's `cells` and for its exterior cells grouped by facing (`x_negative`, `x_positive`, etc.) |
+| `ConstructionModules` | Client type ID, cuboid occupancy `height`, `length`, and `width` in cells, and `interior` or `exterior` placement |
+
+For a mask, subtract `(minX, minY, minZ)` to obtain local indices `(x, y, z)`. Within its bounds, `i = x + sizeX * (y + sizeY * z)`; bit `i % 8` of byte `i / 8` is set when the client lists that cell. Bits are least-significant first; unused tail bits are zero. A missing `cells` row means the client did not supply the field, not that the grid is empty. Construction IDs come from the construction tables and need not appear in the published `Types` catalog.
+
+This exports per-part and per-module data for a fit checker, not a fit checker itself. It does not infer module axis mappings, legal rotations, connectors, clearance, surface offsets, or template composition, and it does not treat exterior faces as free volume. No render meshes are read.
 
 ## Results from the inspected installation
 

@@ -9,7 +9,7 @@ import (
 )
 
 // writeDatabase writes only client base data; it does not calculate fitted stats.
-func writeDatabase(path string, items []item, groups map[uint32]groupRecord, categories map[uint32]categoryRecord, names map[uint32]string) (err error) {
+func writeDatabase(path string, items []item, groups map[uint32]groupRecord, categories map[uint32]categoryRecord, names map[uint32]string, construction *constructionGeometry) (err error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return err
@@ -98,6 +98,11 @@ CREATE INDEX groups_category_id ON Groups(categoryId);`)
 	}
 	if err = stmt.Close(); err != nil {
 		return err
+	}
+	if construction != nil {
+		if err := writeConstructionGeometry(tx, construction); err != nil {
+			return fmt.Errorf("write construction geometry: %w", err)
+		}
 	}
 	return tx.Commit()
 }
