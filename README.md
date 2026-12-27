@@ -53,7 +53,7 @@ The included `output/` contains this extraction. Future installations can produc
 
 ## Build and test
 
-Requires Go 1.24 or newer (uses `os.Root` for confined resource reads).
+Requires Go 1.27.5 or newer (uses `os.Root` for confined resource reads).
 
 ```powershell
 go build -trimpath -ldflags='-s -w' -o frontier-extract.exe .
@@ -70,7 +70,7 @@ go test -run='^$' -fuzz=FuzzLocalization -fuzztime=10s -parallel=2
 go test -run='^$' -fuzz=FuzzFSD -fuzztime=10s -parallel=2
 ```
 
-The pure-Go `modernc.org/sqlite` driver is pinned in `go.mod` and `go.sum`; v1.46.1 is the newest release compatible with the project's Go 1.24 minimum (the current latest requires Go 1.26). Building downloads dependencies; extraction itself is offline. Tests use synthetic fixtures rather than checking proprietary game binaries into source.
+The pure-Go `modernc.org/sqlite` driver is pinned to v1.46.1 in `go.mod` and `go.sum`. Building downloads dependencies; extraction itself is offline. Tests use synthetic fixtures rather than checking proprietary game binaries into source.
 
 ## How it works
 
